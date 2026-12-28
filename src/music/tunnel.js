@@ -122,8 +122,9 @@ export class QuickTunnel {
   constructor({ host = '127.0.0.1', port, protocol = '' } = {}) {
     this.host = host;
     this.port = port;
-    // Default http2: lewat TCP 443, lebih sering lolos di container/VPS yang memblokir UDP.
-    this.protocol = (protocol || process.env.CLOUDFLARED_PROTOCOL || 'http2').trim();
+    // Kosong = otomatis: cloudflared mencoba QUIC lalu fallback ke http2 (TCP) jika UDP diblokir.
+    this.protocol = String(protocol || process.env.CLOUDFLARED_PROTOCOL || '').trim().toLowerCase();
+    if (this.protocol === 'auto') this.protocol = '';
     this.url = ''; // URL yang dicetak cloudflared
     this.publicUrl = ''; // URL yang sudah bisa di-resolve publik dan siap dipakai IMVU
     this.onUrlChange = null;

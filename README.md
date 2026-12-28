@@ -64,7 +64,7 @@ IMVU_ROOM_ID=123456-1
 STREAM_PORT=8888
 STREAM_BITRATE=128
 STREAM_STATION_NAME=IMVU Music Bot
-CLOUDFLARED_PROTOCOL=http2
+CLOUDFLARED_PROTOCOL=
 ```
 
 4. Start/restart server. Di Console kamu akan melihat:
@@ -86,7 +86,7 @@ Cloudflare tunnel is reachable: https://xxxx.trycloudflare.com
 - Link `trycloudflare.com` **berganti setiap bot restart atau tunnel restart**. Bot otomatis menyetel link baru ke radio room. Jika room belum ter-update, moderator bisa memakai `!reconnect` atau bot akan menyetelnya saat lagu berikutnya diputar.
 - Sejak pertengahan Desember 2026, Cloudflare kadang butuh **puluhan detik sampai beberapa menit** untuk mempublikasikan nama `trycloudflare.com` baru ke DNS publik. Bot menunggu sampai nama itu bisa di-resolve sebelum menyetelnya ke room, dan menampilkan `Waiting for Cloudflare DNS to publish ...` di Console. Selama menunggu, `!stream` menunjukkan status `waiting-dns`.
 - Quick tunnel gratis tanpa jaminan uptime. Jika cloudflared putus, bot otomatis menjalankan ulang tunnel dan menyetel link barunya.
-- Bot butuh akses keluar (outbound) ke Cloudflare. `CLOUDFLARED_PROTOCOL=http2` dipakai sebagai default karena lolos di jaringan yang memblokir UDP.
+- Bot butuh akses keluar (outbound) ke Cloudflare. `CLOUDFLARED_PROTOCOL` kosong = otomatis: cloudflared mencoba QUIC lalu fallback ke http2 (TCP) jika UDP diblokir. Isi `http2` untuk memaksa TCP.
 
 ## Sumber Lagu
 
@@ -107,7 +107,7 @@ Kalau YouTube meminta verifikasi bot, ekspor cookies browser ke `cookies.txt` (e
 | `STREAM_HOST` | Tidak | Alamat bind lokal (default `127.0.0.1`) |
 | `STREAM_BITRATE` | Tidak | Bitrate MP3 kbps (default `128`) |
 | `STREAM_STATION_NAME` | Tidak | Nama stasiun di radio room |
-| `CLOUDFLARED_PROTOCOL` | Tidak | `http2` (default) atau `quic` |
+| `CLOUDFLARED_PROTOCOL` | Tidak | Kosong = otomatis (quic lalu fallback http2); atau `http2` / `quic` |
 | `CLOUDFLARED_PATH` | Tidak | Path binary cloudflared sendiri |
 | `MAX_SONG_MINUTES` | Tidak | Durasi maksimal lagu YouTube (default `10`) |
 | `YTDLP_COOKIES` | Tidak | Path `cookies.txt` untuk YouTube |
