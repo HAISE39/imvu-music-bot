@@ -37,14 +37,27 @@ Daftar file Dropbox di-cache 5 menit, jadi perintah berikutnya tidak memanggil A
 2. Tab **Permissions**: centang `files.metadata.read` dan `files.content.read`, lalu **Submit**.
 3. Tab **Settings**: salin **App key** dan **App secret**.
 4. Buat **refresh token** (sekali saja, berlaku lama):
-   - Buka URL ini di browser (ganti `APP_KEY` dengan App key kamu):
-     `https://www.dropbox.com/oauth2/authorize?client_id=APP_KEY&response_type=code&token_access_type=offline`
-   - Klik **Allow**, salin kode yang muncul.
-   - Di komputer, buat file `.env` berisi `DROPBOX_APP_KEY=...` dan `DROPBOX_APP_SECRET=...`, lalu jalankan:
+   - Di komputer, salin `.env.example` menjadi `.env`, lalu isi `DROPBOX_APP_KEY` dan `DROPBOX_APP_SECRET` (dari app Vusic).
+   - Jalankan di folder project:
      ```bash
-     node scripts/dropbox-token.js <KODE>
+     node scripts/dropbox-token.js
      ```
-   - Salin hasilnya ke `DROPBOX_REFRESH_TOKEN`.
+   - Script menampilkan URL otorisasi. Buka di browser, login, klik **Allow**.
+   - Salin kode yang muncul, atau salin seluruh alamat di bar URL browser kalau halaman pindah ke alamat lain. Tempel ke script, lalu tekan Enter.
+   - Script menukar kode jadi token, menguji token itu, lalu menampilkan `DROPBOX_REFRESH_TOKEN`. Salin nilainya ke env `DROPBOX_REFRESH_TOKEN`.
+   - Tidak punya Node.js di komputer? Pakai `curl` setelah klik **Allow**:
+     ```bash
+     curl -s https://api.dropboxapi.com/oauth2/token -d code=<KODE> -d grant_type=authorization_code -u <APP_KEY>:<APP_SECRET>
+     ```
+     Ambil nilai `refresh_token` dari hasil JSON. URL otorisasi: `https://www.dropbox.com/oauth2/authorize?client_id=<APP_KEY>&response_type=code&token_access_type=offline`
+
+   Kalau gagal, biasanya karena:
+   - **Kode kedaluwarsa / sudah dipakai**: kode hanya berlaku sekali, sekitar 10 menit. Buka URL otorisasi lagi dan langsung tempel.
+   - **URL otorisasi salah**: harus ada `response_type=code` dan `token_access_type=offline`. Kalau `token_access_type` tidak ada, Dropbox memberi access token saja tanpa refresh token.
+   - **App key / app secret tertukar**: salin ulang dari app Vusic -> tab Settings. Jangan pakai tombol **Generate** di tab Settings (itu access token 4 jam, bukan refresh token).
+   - **Browser pindah ke localhost dan gagal dibuka**: itu normal. Kodenya ada di alamat browser (`...?code=XXXX`). Salin alamat itu, script bisa mengambil kodenya.
+   - **Terdaftar Redirect URI di app**: hapus isinya di tab Settings, lalu buka URL otorisasi tanpa parameter `redirect_uri`.
+   - **Invalid client_id or client_secret**: app key/secret salah atau app berbeda.
 5. Taruh file MP3 di Dropbox:
    - App **App folder**: taruh di folder `Apps/<nama app>` (misalnya `Apps/Vusic`). `DROPBOX_FOLDER` boleh kosong.
    - App **Full Dropbox**: isi `DROPBOX_FOLDER` dengan folder lagu, misalnya `/Vusic`. Kosong = seluruh Dropbox.
