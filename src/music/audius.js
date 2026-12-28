@@ -11,15 +11,15 @@ function streamUrl(trackId) {
 
 /**
  * Cari lagu di Audius (katalog musik terbuka, stream MP3 penuh).
- * Mengembalikan track pertama yang bisa di-stream dan tidak terkunci.
- * @returns {Promise<{title: string, url: string, duration: number} | null>}
+ * Mengembalikan daftar track yang bisa di-stream dan tidak terkunci.
+ * @returns {Promise<Array<{title: string, url: string, duration: number}>>}
  */
-export async function searchAudius(query) {
+export async function searchAudiusTracks(query, limit = 5) {
   const text = (query || '').trim();
-  if (!text) return null;
+  if (!text) return [];
 
   const app = appName();
-  const params = new URLSearchParams({ query: text, limit: '5', app_name: app });
+  const params = new URLSearchParams({ query: text, limit: String(limit), app_name: app });
   const response = await fetch(`${API_BASE}/tracks/search?${params}`, {
     headers: { 'User-Agent': `${app} (IMVU room radio bot)`, Accept: 'application/json' },
     signal: AbortSignal.timeout(8000),
@@ -27,18 +27,18 @@ export async function searchAudius(query) {
   if (!response.ok) throw new Error(`Audius search HTTP ${response.status}`);
 
   const body = await response.json();
-  const track = (Array.isArray(body?.data) ? body.data : []).find(
-    (item) => item && item.is_streamable !== false && !item.is_stream_gated
-  );
-  if (!track) return null;
-
-  const artist = track.user?.name || track.user?.handle || '';
-  const name = String(track.title || 'Unknown title');
-  const duration = Number(track.duration);
-
-  return {
-    title: artist ? `${artist} - ${name}` : name,
-    url: streamUrl(track.id),
-    duration: duration > 0 ? duration : 0,
-  };
+  const tracks = Array.isArray(body?.data) ? body.data : [];
+  return tracks
+    .filter((item) => item && item.is_streamable !== false && !item.is_stream_gated)
+    .slice(0, limit)
+    .map((track) => {
+      const artist = track.user?.name || track.user?.handle || '';
+      const name = String(track.title || 'Unknown title');
+      const duration = Number(track.duration);
+      return {
+        title: artist ? `${artist} - ${name}` : name,
+        url: streamUrl(track.id),
+        duration: duration > 0 ? duration : 0,
+      };
+    });
 }

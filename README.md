@@ -20,7 +20,8 @@ Kalau kolom Docker Image tidak bisa diubah atau Node 22 tidak ada di daftar, min
 | Command | Fungsi | Izin |
 | --- | --- | --- |
 | `!play <url mp3>` | Putar URL stream MP3 di radio room | Moderator room |
-| `!play <judul lagu>` | Cari lagu di Audius (katalog musik terbuka), lalu putar (atau masukkan ke antrean) | Moderator room |
+| `!play <judul lagu>` | Cari lagu di Audius (katalog musik terbuka). Kalau hasilnya satu, langsung diputar. Kalau lebih dari satu, bot menampilkan daftar bernomor | Moderator room |
+| `!pick <nomor>` | Putar lagu nomor itu dari daftar yang baru ditampilkan `!play` (berlaku 2 menit) | Moderator room |
 | `!play <nama stasiun>` | Cari stasiun di `stations.json`, lalu putar (atau masukkan ke antrean) | Moderator room |
 | `!skip` | Lewati track sekarang, putar track berikutnya dari antrean | Moderator room |
 | `!stop` | Matikan radio dan kosongkan antrean | Moderator room |
@@ -42,7 +43,7 @@ Bot ini **tidak** mengunduh audio dari YouTube. Mengunduh audio YouTube melangga
 - `!play https://contoh.com/lagu.mp3` memutar URL stream MP3 langsung.
 - `stations.json` berisi daftar stasiun (nama + URL MP3). Bot mencari berdasarkan nama, misalnya `!play lush`. Stasiun default memakai stream radio publik SomaFM. Tambahkan stasiun sendiri kalau perlu.
 
-Urutan pencarian `!play`: URL MP3 -> nama stasiun di `stations.json` -> judul lagu di Audius.
+Urutan pencarian `!play`: URL MP3 -> nama stasiun di `stations.json` -> judul lagu di Audius. Kalau Audius memberi lebih dari satu hasil, bot tidak langsung memutar. Bot menampilkan daftarnya, contoh: `Found 3 songs for "stellar": 1. XBOT - STELLAR (4:08) | 2. VIRIQ - STELLAR (2:47) | ... - Reply !pick <number> to play.` Lalu moderator mengetik `!pick 2`. Daftar berlaku 2 menit.
 
 Lagu hasil Audius punya durasi, jadi setelah habis bot otomatis memutar antrean berikutnya (atau mematikan radio kalau antrean kosong). Stasiun radio tanpa durasi dibiarkan terus berbunyi.
 
