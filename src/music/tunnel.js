@@ -16,7 +16,8 @@ const UPDATE_AFTER_MS = 7 * 24 * 60 * 60_000;
 const RESTART_DELAYS_MS = [3000, 8000, 15000, 30000];
 const TUNNEL_URL_RE = /https:\/\/[a-z0-9-]+\.trycloudflare\.com\b/i;
 const DNS_POLL_MS = 5000;
-const DNS_MAX_WAIT_MS = 10 * 60_000;
+const DNS_SLOW_POLL_MS = 15_000;
+const DNS_SLOW_AFTER_MS = 10 * 60_000;
 
 /** True jika nama host tunnel sudah bisa di-resolve publik (sistem atau DoH). */
 async function hostResolves(url) {
@@ -200,17 +201,15 @@ export class QuickTunnel {
         return;
       }
       const waited = Date.now() - startedAt;
-      if (waited >= DNS_MAX_WAIT_MS) {
-        console.warn(
-          `Cloudflare tunnel URL ${url} is still not in public DNS after ${Math.round(waited / 60_000)} minutes. The bot keeps waiting and will set it when it resolves.`
-        );
-        return;
-      }
       if (waited - lastLog >= 30_000) {
         lastLog = waited;
-        console.log(`Waiting for Cloudflare DNS to publish ${new URL(url).hostname} (${Math.round(waited / 1000)}s)...`);
+        console.log(
+          `Waiting for Cloudflare DNS to publish ${new URL(url).hostname} (${Math.round(waited / 1000)}s). Cloudflare can take several minutes; the bot keeps waiting and will set the link when it resolves.`
+        );
       }
-      await new Promise((resolve) => setTimeout(resolve, DNS_POLL_MS));
+      await new Promise((resolve) =>
+        setTimeout(resolve, waited >= DNS_SLOW_AFTER_MS ? DNS_SLOW_POLL_MS : DNS_POLL_MS)
+      );
     }
   }
 
