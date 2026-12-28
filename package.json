@@ -3,10 +3,11 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Bot radio room IMVU memakai @imvu/client dan @imvu/bot, siap dijalankan di Wispbyte (Node.js 22+)",
+  "description": "Bot radio room IMVU memakai @imvu/client dan @imvu/bot, siap dijalankan di Wispbyte (Node.js 22+), sumber lagu dari Dropbox",
   "main": "index.js",
   "scripts": {
-    "start": "node index.js"
+    "start": "node index.js",
+    "dropbox:token": "node scripts/dropbox-token.js"
   },
   "engines": {
     "node": ">=22"

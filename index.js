@@ -4,6 +4,7 @@ import { loginClient } from './src/client.js';
 import { registerCommands } from './src/commands/index.js';
 import { registerEvents } from './src/events.js';
 import { getController, joinRoom, diagnoseRadio } from './src/room.js';
+import { isDropboxConfigured, listDropboxAudio, dropboxFolderLabel } from './src/music/dropbox.js';
 
 // Muat file .env kalau ada (Node 22: process.loadEnvFile). Env dari panel tidak ditimpa.
 try {
@@ -38,6 +39,20 @@ try {
 } catch (error) {
   console.error('Login failed:', error?.message || error);
   process.exit(1);
+}
+
+// Cek sumber lagu Dropbox sekali saat start supaya masalah kredensial/folder langsung terlihat di log.
+if (isDropboxConfigured()) {
+  try {
+    const files = await listDropboxAudio({ force: true });
+    console.log(`Dropbox music source ready: ${files.length} MP3 file(s) in folder "${dropboxFolderLabel()}".`);
+  } catch (error) {
+    console.warn(`Dropbox music source check failed: ${error.message}`);
+  }
+} else {
+  console.warn(
+    'Dropbox music is not set up: set DROPBOX_APP_KEY, DROPBOX_APP_SECRET and DROPBOX_REFRESH_TOKEN to enable !play <song title> and !search.'
+  );
 }
 
 const bot = new Bot({ client, prefix, admins, ims: false });
