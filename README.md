@@ -84,7 +84,7 @@ Cloudflare tunnel is reachable: https://xxxx.trycloudflare.com
 ## Catatan Penting Cloudflare Quick Tunnel
 
 - Link `trycloudflare.com` **berganti setiap bot restart atau tunnel restart**. Bot otomatis menyetel link baru ke radio room. Jika room belum ter-update, moderator bisa memakai `!reconnect` atau bot akan menyetelnya saat lagu berikutnya diputar.
-- Sejak pertengahan Desember 2026, Cloudflare kadang butuh **puluhan detik sampai beberapa menit** untuk mempublikasikan nama `trycloudflare.com` baru ke DNS publik. Bot menunggu sampai nama itu bisa di-resolve sebelum menyetelnya ke room, dan menampilkan `Waiting for Cloudflare DNS to publish ...` di Console. Selama menunggu, `!stream` menunjukkan status `waiting-dns`.
+- Sejak pertengahan Desember 2026, Cloudflare kadang butuh **puluhan detik sampai beberapa menit** untuk mempublikasikan nama `trycloudflare.com` baru ke DNS publik (bahkan ada nama yang tidak pernah terbit). Bot menunggu sampai nama itu bisa di-resolve dan tunnel benar-benar menjawab sebelum menyetelnya ke room, dan menampilkan `Waiting for Cloudflare DNS to publish ...` di Console. Selama menunggu, `!stream` menunjukkan status `waiting-dns`. Jika setelah 5 menit nama itu belum terbit, bot otomatis membuat quick tunnel baru (maksimal 2 kali), lalu menunggu tanpa batas.
 - Quick tunnel gratis tanpa jaminan uptime. Jika cloudflared putus, bot otomatis menjalankan ulang tunnel dan menyetel link barunya.
 - Bot butuh akses keluar (outbound) ke Cloudflare. `CLOUDFLARED_PROTOCOL` kosong = otomatis: cloudflared mencoba QUIC lalu fallback ke http2 (TCP) jika UDP diblokir. Isi `http2` untuk memaksa TCP.
 
@@ -96,6 +96,8 @@ Cloudflare tunnel is reachable: https://xxxx.trycloudflare.com
 - **Nama stasiun** → lihat `stations.json`.
 
 Kalau YouTube meminta verifikasi bot, ekspor cookies browser ke `cookies.txt` (ekstensi _Get cookies.txt LOCALLY_), upload ke server bot, lalu isi `YTDLP_COOKIES=./cookies.txt`.
+
+**Cadangan SoundCloud:** server gratis (termasuk Wispbyte) sering diblokir YouTube dengan pesan `Sign in to confirm you're not a bot`, sehingga lagu YouTube gagal diputar. Bila itu terjadi, bot otomatis mencari judul yang sama di SoundCloud lewat `yt-dlp` lalu memutarnya, dan memberi tahu di chat (`YouTube failed. Trying SoundCloud: ...`). Jika tidak ada yang cocok, bot membalas `Could not play: ... Skipping...`. Isi `SOUNDCLOUD_FALLBACK=0` untuk mematikan cadangan ini.
 
 ## Environment Variables
 
@@ -111,6 +113,7 @@ Kalau YouTube meminta verifikasi bot, ekspor cookies browser ke `cookies.txt` (e
 | `CLOUDFLARED_PATH` | Tidak | Path binary cloudflared sendiri |
 | `MAX_SONG_MINUTES` | Tidak | Durasi maksimal lagu YouTube (default `10`) |
 | `YTDLP_COOKIES` | Tidak | Path `cookies.txt` untuk YouTube |
+| `SOUNDCLOUD_FALLBACK` | Tidak | `1` (default) = cari lagu di SoundCloud bila YouTube memblokir server; `0` = matikan |
 | `YTDLP_PATH` | Tidak | Path yt-dlp sendiri |
 | `FFMPEG_PATH` | Tidak | Path ffmpeg sendiri |
 | `COMMAND_PREFIX` | Tidak | Default `!` |
@@ -122,9 +125,9 @@ Kalau YouTube meminta verifikasi bot, ekspor cookies browser ke `cookies.txt` (e
 
 - **`Could not download yt-dlp` / `Could not download cloudflared`** — server tidak bisa mengakses GitHub. Coba restart, atau unduh binary sendiri lalu isi `YTDLP_PATH` / `CLOUDFLARED_PATH`.
 - **`Failed to start ffmpeg encoder: spawn ... ENOENT`** — jalankan `node node_modules/ffmpeg-static/install.js` atau isi `FFMPEG_PATH`.
-- **`Waiting for Cloudflare DNS to publish ...` lama** — normal saat Cloudflare lambat. Tunggu; bot akan menyetel link begitu DNS siap. Cek juga `!stream`.
-- **`HTTP 530` / `Origin DNS error` di link tunnel** — DNS belum terbit. Tunggu atau `!reconnect`.
-- **YouTube search failed / Could not play** — cek Console. Video dibatasi region/usia atau butuh cookies (`YTDLP_COOKIES`).
+- **`Waiting for Cloudflare DNS to publish ...` lama** — normal saat Cloudflare lambat. Tunggu; bot akan menyetel link begitu DNS siap, atau membuat tunnel baru setelah 5 menit. Cek juga `!stream`.
+- **`HTTP 530` / `Origin DNS error` / link `trycloudflare.com` tidak bisa dibuka** — nama tunnel belum terbit di DNS atau tunnel lamanya sudah mati. Link lama mati setelah bot/tunnel restart; pakai link terbaru dari `!stream` atau Console. Tunggu atau `!reconnect`.
+- **`Could not play: ... Skipping...`** — lihat baris `Stream error for ...` di Console. Kalau isinya `Sign in to confirm you're not a bot`, YouTube memblokir IP server: isi `YTDLP_COOKIES`, atau biarkan cadangan SoundCloud mencari lagunya (`SOUNDCLOUD_FALLBACK`).
 - **Bot bilang room tidak punya radio** — tambahkan radio di pengaturan room IMVU dulu (atau pastikan bot moderator). Bot akan membacanya ulang di command berikutnya.
 - **Radio IMVU tidak berbunyi tapi `!stream` online** — cek `listener(s)` di `!stream`: kalau 0, pemutar IMVU belum tersambung ke link. Jalankan `!reconnect` lalu coba `!play` lagi.
 - **RAM penuh di Wispbyte (512 MB)** — turunkan `STREAM_BITRATE` ke 64/96. Satu encoder ffmpeg + decoder + yt-dlp berjalan bersamaan saat lagu diputar.
@@ -144,7 +147,7 @@ Kalau YouTube meminta verifikasi bot, ekspor cookies browser ke `cookies.txt` (e
     ├── music/
     │   ├── localstream.js    # server MP3 lokal (/stream.mp3) + encoder ffmpeg persisten
     │   ├── tunnel.js         # Cloudflare Quick Tunnel (cloudflared)
-    │   ├── youtube.js        # pencarian yt-search & downloader yt-dlp
+    │   ├── youtube.js        # pencarian yt-search, cadangan SoundCloud & downloader yt-dlp
     │   ├── queue.js          # antrean lagu
     │   ├── choices.js        # hasil !search untuk !pick
     │   ├── search.js         # pencocokan stations.json & URL langsung

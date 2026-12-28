@@ -1,5 +1,5 @@
 import { Queue } from './music/queue.js';
-import { ytdlpBinary } from './music/youtube.js';
+import { findSoundCloudMatch, ytdlpBinary } from './music/youtube.js';
 
 const HISTORY_LIMIT = 20;
 
@@ -34,13 +34,43 @@ export class RadioController {
         void this.advance().catch((error) => console.error('Auto-next failed:', error.message));
       };
       this.streamer.onTrackError = (error, meta) => {
-        console.error(`Stream error for "${meta?.title || 'track'}":`, error.message);
-        void this.room
-          .say(`Could not play: ${meta?.title || 'track'}. Skipping...`)
-          .catch(() => {});
-        void this.advance().catch((err) => console.error('Auto-skip failed:', err.message));
+        void this.handleTrackError(error, meta).catch((err) =>
+          console.error('Track error handler failed:', err.message)
+        );
       };
     }
+  }
+
+  /** Lagu gagal diputar: coba cadangan SoundCloud untuk lagu YouTube, lalu lewati. */
+  async handleTrackError(error, meta) {
+    console.error(`Stream error for "${meta?.title || 'track'}":`, error.message);
+    const current = this.queue.current;
+    const isCurrent = Boolean(current && meta && current.url === meta.url);
+    const fallbackOn = !/^(0|off|false|no)$/i.test((process.env.SOUNDCLOUD_FALLBACK || '').trim());
+
+    if (isCurrent && current.type === 'youtube' && fallbackOn) {
+      let match = null;
+      try {
+        match = await findSoundCloudMatch({ title: current.title, duration: current.duration });
+      } catch (err) {
+        console.warn('SoundCloud fallback search failed:', err.message);
+      }
+      if (match && this.queue.current === current) {
+        console.log(`YouTube failed for "${current.title}"; trying SoundCloud: ${match.title}`);
+        await this.room.say(`YouTube failed. Trying SoundCloud: ${match.title}`).catch(() => {});
+        try {
+          await this.startTrack(match, { remember: false });
+          return;
+        } catch (err) {
+          console.error('SoundCloud fallback failed:', err.message);
+        }
+      }
+    }
+
+    await this.room
+      .say(`Could not play: ${meta?.title || 'track'}. Skipping...`)
+      .catch(() => {});
+    await this.advance().catch((err) => console.error('Auto-skip failed:', err.message));
   }
 
   get current() {
@@ -105,10 +135,10 @@ export class RadioController {
       });
       if (generation !== this.generation) return;
 
-      if (track.type === 'youtube') {
+      if (track.type === 'youtube' || track.type === 'soundcloud') {
         const ytdlpPath = await ytdlpBinary();
         if (generation !== this.generation) return;
-        this.streamer.playYouTube({
+        this.streamer.playYtdlp({
           ytdlpPath,
           url: track.url,
           title: track.title,
@@ -129,7 +159,7 @@ export class RadioController {
     }
 
     // Fallback tanpa server stream: pakai URL stream langsung pada radio IMVU.
-    if (track.type === 'youtube') {
+    if (track.type === 'youtube' || track.type === 'soundcloud') {
       throw new Error('The local MP3 stream server is not running; YouTube songs cannot be played.');
     }
     await this.radio.setStation(track.url, track.title);

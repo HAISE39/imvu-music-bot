@@ -407,8 +407,8 @@ export class LocalStreamServer {
     killQuietly(oldDecoder);
   }
 
-  /** Putar stream YouTube melalui yt-dlp -> ffmpeg -> server MP3 (tanpa file sementara). */
-  playYouTube({ ytdlpPath, url, title, cookies }) {
+  /** Putar audio lewat yt-dlp -> ffmpeg -> server MP3 (YouTube/SoundCloud, tanpa file sementara). */
+  playYtdlp({ ytdlpPath, url, title, cookies }) {
     const token = ++this.trackToken;
     this.#resetDecoderState();
     this.state = 'playing';
@@ -476,6 +476,11 @@ export class LocalStreamServer {
         decoder.stdin.end();
       }
     });
+  }
+
+  /** Alias lama untuk playYtdlp. */
+  playYouTube(options) {
+    return this.playYtdlp(options);
   }
 
   /** Putar URL stream audio langsung (MP3/radio/stations.json). */

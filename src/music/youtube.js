@@ -3,6 +3,7 @@
  * ytdl : stream audio langsung dari YouTube (program yt-dlp + ffmpeg-static)
  * Audio langsung di-stream ke server MP3 milik bot (src/music/localstream.js).
  */
+import { spawn } from 'node:child_process';
 import { chmod, mkdir, rename, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import yts from 'yt-search';
@@ -75,4 +76,94 @@ export async function searchYouTube(query, limit = 5) {
     .filter((v) => v && v.seconds > 0 && v.seconds <= maxSeconds())
     .slice(0, limit)
     .map(toTrack);
+}
+
+/** Jalankan yt-dlp dan kembalikan stdout (dipakai untuk pencarian SoundCloud). */
+function ytdlpPrint(ytdlpPath, args, timeoutMs = 25_000) {
+  return new Promise((resolve) => {
+    const proc = spawn(ytdlpPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    const timer = setTimeout(() => killQuietly(proc), timeoutMs);
+    timer.unref?.();
+    proc.stdout.on('data', (chunk) => {
+      out += chunk.toString();
+    });
+    proc.stderr.on('data', () => {});
+    proc.on('error', () => {
+      clearTimeout(timer);
+      resolve('');
+    });
+    proc.on('close', () => {
+      clearTimeout(timer);
+      resolve(out);
+    });
+  });
+}
+
+function killQuietly(proc) {
+  try {
+    proc.kill('SIGKILL');
+  } catch {
+    // proses sudah berhenti
+  }
+}
+
+const TITLE_NOISE_WORDS =
+  /^(official|lyric|lyrics|video|audio|visualizer|music|full|clip|hd|hq|mv|4k|m\/v|explicit|clean|remaster|remastered|live)$/;
+const ALT_VERSION_RE = /\b(slowed|reverb|remix|cover|nightcore|sped\s*up|speed\s*up|8d|bass\s*boost|karaoke|instrumental|loop|1\s*hour|hour\s*loop)\b/i;
+
+function titleTokens(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((word) => word.length > 1 && !TITLE_NOISE_WORDS.test(word));
+}
+
+/** Cari lagu di SoundCloud (cadangan saat YouTube memblokir server). */
+export async function searchSoundCloud(query, limit = 8) {
+  const ytdlpPath = await ytdlpBinary();
+  const out = await ytdlpPrint(ytdlpPath, [
+    '--no-warnings',
+    '--flat-playlist',
+    '--print',
+    '%(title)s\t%(duration)s\t%(webpage_url)s',
+    `scsearch${limit}:${query}`,
+  ]);
+  const max = maxSeconds();
+  const tracks = [];
+  for (const line of out.split('\n')) {
+    const [title, rawDuration, url] = line.split('\t');
+    const seconds = Math.round(Number(rawDuration));
+    if (!title || !url || !/^https:\/\/soundcloud\.com\//.test(url.trim())) continue;
+    if (!Number.isFinite(seconds) || seconds < 20 || seconds > max) continue;
+    tracks.push({ type: 'soundcloud', title: title.trim(), url: url.trim(), duration: seconds });
+  }
+  return tracks;
+}
+
+/** Pilih hasil SoundCloud yang paling cocok dengan judul & durasi lagu asal. */
+export async function findSoundCloudMatch({ title, duration = 0 }) {
+  const query = String(title || '')
+    .replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!query) return null;
+  const results = await searchSoundCloud(query);
+  const wantTokens = [...new Set(titleTokens(title))];
+  const wantAlt = ALT_VERSION_RE.test(title);
+  let best = null;
+  for (const track of results) {
+    const have = new Set(titleTokens(track.title));
+    const matched = wantTokens.filter((word) => have.has(word)).length;
+    const recall = wantTokens.length ? matched / wantTokens.length : 0;
+    const precision = have.size ? matched / have.size : 0;
+    if (recall < 0.6) continue;
+    let score = (2 * precision * recall) / (precision + recall || 1);
+    if (duration > 0) score -= Math.min(0.2, (Math.abs(track.duration - duration) / duration) * 0.2);
+    if (!wantAlt && ALT_VERSION_RE.test(track.title)) score -= 0.3;
+    if (!best || score > best.score) best = { track, score };
+  }
+  return best && best.score >= 0.55 ? best.track : null;
 }

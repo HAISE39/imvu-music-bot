@@ -42,9 +42,9 @@ export function registerStream(bot) {
         return ctx.reply('The Cloudflare tunnel is not running. Check the console log.');
       }
       try {
-        const url = await tunnel.restart();
+        await tunnel.restart();
         return ctx.reply(
-          `Tunnel restarted. New link will be set in the room radio when Cloudflare DNS is ready: ${url}/stream.mp3`
+          'Tunnel restarted. The new link will be set in the room radio automatically when Cloudflare DNS is ready (watch Console or !stream).'
         );
       } catch (error) {
         console.error('Tunnel restart failed:', error.message);

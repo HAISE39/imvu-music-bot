@@ -8,7 +8,8 @@
  */
 import { spawn } from 'node:child_process';
 import { chmod, mkdir, rename, stat, writeFile } from 'node:fs/promises';
-import dns from 'node:dns/promises';
+import https from 'node:https';
+import { Resolver } from 'node:dns/promises';
 import path from 'node:path';
 
 const BIN_DIR = path.resolve('bin');
@@ -18,15 +19,22 @@ const TUNNEL_URL_RE = /https:\/\/[a-z0-9-]+\.trycloudflare\.com\b/i;
 const DNS_POLL_MS = 5000;
 const DNS_SLOW_POLL_MS = 15_000;
 const DNS_SLOW_AFTER_MS = 10 * 60_000;
+// Jika DNS Cloudflare tidak kunjung terbit, buat tunnel baru (nama baru lebih cepat terbit).
+const DNS_ROTATE_AFTER_MS = 5 * 60_000;
+const MAX_DNS_ROTATIONS = 2;
 
-/** True jika nama host tunnel sudah bisa di-resolve publik (sistem atau DoH). */
-async function hostResolves(url) {
+// Resolver langsung ke DNS publik: tidak terkena cache NXDOMAIN milik resolver sistem.
+const publicResolver = new Resolver({ timeout: 4000, tries: 1 });
+publicResolver.setServers(['1.1.1.1', '8.8.8.8']);
+
+/** Ambil IP publik host tunnel (lewat DNS publik + DoH); kosong jika belum terbit. */
+async function resolveHost(url) {
   const host = new URL(url).hostname;
   try {
-    await dns.lookup(host);
-    return true;
+    const addresses = await publicResolver.resolve4(host);
+    if (addresses?.length) return addresses;
   } catch {
-    // coba DoH; resolver lokal kadang terlambat atau diblokir
+    // coba DoH
   }
   const endpoints = [
     `https://cloudflare-dns.com/dns-query?name=${host}&type=A`,
@@ -38,12 +46,46 @@ async function hostResolves(url) {
         headers: { accept: 'application/dns-json' },
         signal: AbortSignal.timeout(6000),
       }).then((res) => res.json());
-      if (body?.Answer?.some((answer) => answer.type === 1 || answer.type === 5)) return true;
+      const addresses = (body?.Answer || [])
+        .filter((answer) => answer.type === 1 && answer.data)
+        .map((answer) => answer.data);
+      if (addresses.length) return addresses;
     } catch {
       // coba endpoint berikutnya
     }
   }
-  return false;
+  return [];
+}
+
+/** True jika namanya sudah terbit DAN Cloudflare edge sudah melayani tunnel (bukan 530). */
+async function hostResolves(url) {
+  const host = new URL(url).hostname;
+  const addresses = await resolveHost(url);
+  if (addresses.length === 0) return false;
+
+  return new Promise((resolve) => {
+    const req = https.request(
+      {
+        host: addresses[0],
+        servername: host,
+        port: 443,
+        path: '/',
+        method: 'HEAD',
+        headers: { host },
+        timeout: 8000,
+      },
+      (res) => {
+        res.resume();
+        resolve((res.statusCode || 0) >= 200 && (res.statusCode || 0) < 400);
+      }
+    );
+    req.on('timeout', () => {
+      req.destroy();
+      resolve(false);
+    });
+    req.on('error', () => resolve(false));
+    req.end();
+  });
 }
 
 function binaryAsset() {
@@ -129,6 +171,7 @@ export class QuickTunnel {
     this.publicUrl = ''; // URL yang sudah bisa di-resolve publik dan siap dipakai IMVU
     this.onUrlChange = null;
     this.dnsToken = 0;
+    this.dnsRotations = 0;
 
     this.proc = null;
     this.stopped = true;
@@ -152,6 +195,7 @@ export class QuickTunnel {
    */
   async start() {
     this.stopped = false;
+    this.dnsRotations = 0;
     return this.#spawn();
   }
 
@@ -159,6 +203,7 @@ export class QuickTunnel {
   async restart() {
     this.#killProc();
     this.restartAttempt = 0;
+    this.dnsRotations = 0;
     this.#clearRestart();
     this.stopped = false;
     return this.#spawn();
@@ -202,6 +247,18 @@ export class QuickTunnel {
         return;
       }
       const waited = Date.now() - startedAt;
+      if (waited >= DNS_ROTATE_AFTER_MS && this.dnsRotations < MAX_DNS_ROTATIONS && this.proc) {
+        this.dnsRotations++;
+        const host = new URL(url).hostname;
+        console.warn(
+          `Cloudflare has not published ${host} after ${Math.round(waited / 1000)}s. Creating a new quick tunnel (${this.dnsRotations}/${MAX_DNS_ROTATIONS})...`
+        );
+        this.#killProc();
+        this.#clearRestart();
+        this.stopped = false;
+        void this.#spawn().catch((error) => console.warn('Cloudflare tunnel respawn failed:', error.message));
+        return;
+      }
       if (waited - lastLog >= 30_000) {
         lastLog = waited;
         console.log(
