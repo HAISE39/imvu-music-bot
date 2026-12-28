@@ -1,19 +1,20 @@
 {
   "name": "imvu-music-bot",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "Bot radio room IMVU memakai @imvu/client dan @imvu/bot, siap dijalankan di Wispbyte (Node.js 22+), sumber lagu dari Dropbox",
+  "description": "Bot radio room IMVU memakai @imvu/client dan @imvu/bot, server MP3 bawaan + Cloudflare Quick Tunnel, pencarian lagu YouTube (yt-search + yt-dlp)",
   "main": "index.js",
   "scripts": {
-    "start": "node index.js",
-    "dropbox:token": "node scripts/dropbox-token.js"
+    "start": "node index.js"
   },
   "engines": {
     "node": ">=22"
   },
   "dependencies": {
     "@imvu/bot": "^0.1.2",
-    "@imvu/client": "^0.3.0"
+    "@imvu/client": "^0.3.0",
+    "ffmpeg-static": "^5.2.0",
+    "yt-search": "^2.13.1"
   }
 }

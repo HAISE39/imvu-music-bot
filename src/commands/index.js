@@ -12,6 +12,7 @@ import { registerRemove } from './remove.js';
 import { registerClear } from './clear.js';
 import { registerShuffle } from './shuffle.js';
 import { registerStations } from './stations.js';
+import { registerStream } from './stream.js';
 
 export function registerCommands(bot, getController) {
   registerPlay(bot, getController);
@@ -28,4 +29,5 @@ export function registerCommands(bot, getController) {
   registerClear(bot, getController);
   registerShuffle(bot, getController);
   registerStations(bot);
+  registerStream(bot);
 }

@@ -3,8 +3,16 @@ import { Bot } from '@imvu/bot';
 import { loginClient } from './src/client.js';
 import { registerCommands } from './src/commands/index.js';
 import { registerEvents } from './src/events.js';
-import { getController, joinRoom, diagnoseRadio } from './src/room.js';
-import { isDropboxConfigured, listDropboxAudio, dropboxFolderLabel } from './src/music/dropbox.js';
+import {
+  getController,
+  joinRoom,
+  diagnoseRadio,
+  setSharedStreamer,
+  setSharedTunnel,
+  refreshRoomRadios,
+} from './src/room.js';
+import { LocalStreamServer, getStreamConfig } from './src/music/localstream.js';
+import { QuickTunnel } from './src/music/tunnel.js';
 
 // Muat file .env kalau ada (Node 22: process.loadEnvFile). Env dari panel tidak ditimpa.
 try {
@@ -28,6 +36,32 @@ if (!username || !roomId) {
   process.exit(1);
 }
 
+// 1. Server MP3 lokal (encoder ffmpeg persisten, endpoint /stream.mp3).
+const streamConfig = getStreamConfig();
+const streamer = new LocalStreamServer(streamConfig);
+setSharedStreamer(streamer);
+try {
+  await streamer.start();
+} catch (error) {
+  console.error(`Could not start the local MP3 stream server: ${error.message}`);
+  process.exit(1);
+}
+
+// 2. Cloudflare Quick Tunnel -> link HTTPS gratis untuk radio IMVU.
+const tunnel = new QuickTunnel({ host: streamConfig.host, port: streamConfig.port });
+setSharedTunnel(tunnel);
+tunnel.onUrlChange = (url) => {
+  streamer.setPublicUrl(url);
+  console.log(`IMVU room radio stream URL: ${streamer.listenUrl}`);
+  void refreshRoomRadios();
+};
+try {
+  await tunnel.start();
+} catch (error) {
+  console.warn(`Cloudflare tunnel failed to start: ${error.message}`);
+  console.warn('The bot will keep retrying the tunnel. Use !reconnect or check the console log.');
+}
+
 let client;
 try {
   client = await loginClient({
@@ -38,21 +72,9 @@ try {
   console.log(`Logged in as ${client.account.username}.`);
 } catch (error) {
   console.error('Login failed:', error?.message || error);
+  tunnel.destroy();
+  streamer.destroy();
   process.exit(1);
-}
-
-// Cek sumber lagu Dropbox sekali saat start supaya masalah kredensial/folder langsung terlihat di log.
-if (isDropboxConfigured()) {
-  try {
-    const files = await listDropboxAudio({ force: true });
-    console.log(`Dropbox music source ready: ${files.length} MP3 file(s) in folder "${dropboxFolderLabel()}".`);
-  } catch (error) {
-    console.warn(`Dropbox music source check failed: ${error.message}`);
-  }
-} else {
-  console.warn(
-    'Dropbox music is not set up: set DROPBOX_APP_KEY, DROPBOX_APP_SECRET and DROPBOX_REFRESH_TOKEN to enable !play <song title> and !search.'
-  );
 }
 
 const bot = new Bot({ client, prefix, admins, ims: false });
@@ -63,22 +85,32 @@ try {
   const botRoom = await joinRoom(bot, roomId);
   const controller = await getController(botRoom);
   if (controller) {
+    await controller.ensureRoomRadio().catch((error) => {
+      console.warn(`Could not auto-set IMVU room radio URL: ${error.message}`);
+    });
     console.log(
       `Radio ready for room "${botRoom.name}". Station: ${controller.radio.stationUrl || '(none)'} (${controller.radio.status}).`
     );
   } else {
     const detail = await diagnoseRadio(botRoom);
     console.warn(
-      `Room "${botRoom.name}" has no radio (${detail}). Add a radio station in the room settings in IMVU; the bot will pick it up on the next command.`
+      `Room "${botRoom.name}" has no radio (${detail}). Add ${streamer.listenUrl || 'the !stream link'} in the room settings in IMVU; the bot will pick it up on the next command.`
     );
+  }
+  if (!streamer.listenUrl) {
+    console.log('The stream URL will be set automatically in the room radio once Cloudflare DNS is ready.');
   }
 } catch (error) {
   console.error(`Could not join room ${roomId}:`, error?.message || error);
+  tunnel.destroy();
+  streamer.destroy();
   process.exit(1);
 }
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
+    tunnel.destroy();
+    streamer.destroy();
     void bot.stop().then(() => process.exit(0));
   });
 }

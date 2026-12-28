@@ -3,6 +3,27 @@ import { RadioController } from './radio.js';
 
 const controllers = new Map();
 const warned = new Set();
+let sharedStreamer = null;
+let sharedTunnel = null;
+
+/** Simpan instance LocalStreamServer bersama agar semua command memakai 1 stream. */
+export function setSharedStreamer(streamer) {
+  sharedStreamer = streamer;
+}
+
+/** Ambil instance LocalStreamServer aktif (null jika belum siap). */
+export function getSharedStreamer() {
+  return sharedStreamer;
+}
+
+/** Simpan instance QuickTunnel bersama untuk command !stream / !reconnect. */
+export function setSharedTunnel(tunnel) {
+  sharedTunnel = tunnel;
+}
+
+export function getSharedTunnel() {
+  return sharedTunnel;
+}
 
 /** Balasan saat room belum punya radio. */
 export const NO_RADIO_REPLY =
@@ -79,9 +100,18 @@ export async function getController(botRoom) {
   }
 
   warned.delete(id);
-  const controller = new RadioController(botRoom, radio);
+  const controller = new RadioController(botRoom, radio, sharedStreamer);
   controllers.set(id, controller);
   return controller;
+}
+
+/** Setel ulang link radio di semua room (dipakai saat link tunnel berganti). */
+export async function refreshRoomRadios() {
+  for (const controller of controllers.values()) {
+    await controller.ensureRoomRadio().catch((error) => {
+      console.warn('Could not update IMVU room radio URL:', error.message);
+    });
+  }
 }
 
 /** Masuk ke room lalu siapkan pengendali radionya. */

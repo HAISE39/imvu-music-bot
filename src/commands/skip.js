@@ -5,6 +5,7 @@ export function registerSkip(bot, getController) {
     'skip',
     {
       description: 'Skip to the next track in the queue',
+      aliases: ['s', 'next'],
       permission: 'moderator',
       sources: ['room'],
       cooldown: 2000,
@@ -14,7 +15,7 @@ export function registerSkip(bot, getController) {
       if (!controller) return ctx.reply(NO_RADIO_REPLY);
       const next = await controller.skip();
       return ctx.reply(
-        next ? `Skipped. Now playing: ${next.title}` : 'Queue is empty. Radio stopped.'
+        next ? `Skipped. Now playing: ${next.title}` : 'Queue is empty. Stream is now idle.'
       );
     }
   );
