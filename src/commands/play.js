@@ -1,11 +1,12 @@
 import { resolveTrack } from '../music/search.js';
+import { searchAudius } from '../music/audius.js';
 
 export function registerPlay(bot, getController) {
   bot.command(
     'play',
     {
       description: 'Put a track on the room radio',
-      usage: '<mp3 url | station name>',
+      usage: '<mp3 url | song title | station name>',
       permission: 'moderator',
       sources: ['room'],
       cooldown: 3000,
@@ -14,10 +15,19 @@ export function registerPlay(bot, getController) {
       const input = ctx.argText.trim();
       if (!input) return ctx.reply('Usage: !play <mp3 url | station name>');
 
-      const track = resolveTrack(input);
+      let track = resolveTrack(input);
+      if (!track) {
+        // Bukan URL dan bukan nama stasiun: cari judul lagu di Audius.
+        try {
+          track = await searchAudius(input);
+        } catch (error) {
+          console.error('Audius search failed:', error.message);
+          return ctx.reply('Could not search songs right now. Try again, or use !play <mp3 url>.');
+        }
+      }
       if (!track) {
         return ctx.reply(
-          `No station matches "${input}". Use an MP3 stream URL, or type !stations to see the list.`
+          `No song or station matches "${input}". Try another title, an MP3 stream URL, or !stations.`
         );
       }
 

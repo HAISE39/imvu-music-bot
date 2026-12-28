@@ -20,6 +20,7 @@ Kalau kolom Docker Image tidak bisa diubah atau Node 22 tidak ada di daftar, min
 | Command | Fungsi | Izin |
 | --- | --- | --- |
 | `!play <url mp3>` | Putar URL stream MP3 di radio room | Moderator room |
+| `!play <judul lagu>` | Cari lagu di Audius (katalog musik terbuka), lalu putar (atau masukkan ke antrean) | Moderator room |
 | `!play <nama stasiun>` | Cari stasiun di `stations.json`, lalu putar (atau masukkan ke antrean) | Moderator room |
 | `!skip` | Lewati track sekarang, putar track berikutnya dari antrean | Moderator room |
 | `!stop` | Matikan radio dan kosongkan antrean | Moderator room |
@@ -37,8 +38,15 @@ Radio IMVU (pemutar `mpg123`) **hanya memutar stream MP3**. Setiap pengunjung ro
 
 Bot ini **tidak** mengunduh audio dari YouTube. Mengunduh audio YouTube melanggar aturan YouTube dan hak cipta, sehingga tidak dimasukkan. Sebagai gantinya:
 
+- `!play <judul lagu>` mencari lagu di [Audius](https://audius.co) lewat API publiknya, lalu memutar URL stream MP3 lagu itu. Bot tidak perlu meng-host audio; Audius yang menyediakan stream-nya. Hanya lagu di katalog Audius (lagu terbuka/artis independen) yang bisa diputar, lagu label besar biasanya tidak ada. Kalau tidak ada yang cocok, bot membalas "No song or station matches ...".
 - `!play https://contoh.com/lagu.mp3` memutar URL stream MP3 langsung.
 - `stations.json` berisi daftar stasiun (nama + URL MP3). Bot mencari berdasarkan nama, misalnya `!play lush`. Stasiun default memakai stream radio publik SomaFM. Tambahkan stasiun sendiri kalau perlu.
+
+Urutan pencarian `!play`: URL MP3 -> nama stasiun di `stations.json` -> judul lagu di Audius.
+
+Lagu hasil Audius punya durasi, jadi setelah habis bot otomatis memutar antrean berikutnya (atau mematikan radio kalau antrean kosong). Stasiun radio tanpa durasi dibiarkan terus berbunyi.
+
+Hosting: kamu tidak perlu menaruh lagu di Dropbox atau hosting lain. Radio IMVU cukup diberi URL stream Audius. Dropbox tidak cocok karena link baginya halaman web (bukan stream MP3), dan ada batas bandwidth.
 
 Kalau nanti kamu punya sumber lagu berlisensi (misalnya server Icecast milikmu sendiri atau katalog musik berlisensi), masukkan URL MP3-nya ke `stations.json`.
 
@@ -94,6 +102,7 @@ Catatan: `RoomRadio` hanya ada jika room punya media player radio (media experie
 | `BOT_ADMINS` | kosong | ID akun yang boleh semua command, pisahkan dengan koma |
 | `WELCOME_MESSAGE` | kosong | Pesan saat user join, `{name}` diganti nama user. Kosong = mati |
 | `STATIONS_FILE` | `stations.json` | Lokasi file daftar stasiun |
+| `AUDIUS_APP_NAME` | `imvu-radio-bot` | Nama aplikasi yang dikirim ke API Audius |
 
 ## Menjalankan lokal (opsional)
 
