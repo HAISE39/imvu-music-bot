@@ -1,6 +1,7 @@
 import { resolveTrack } from '../music/search.js';
 import { searchAudiusTracks } from '../music/audius.js';
 import { setChoices, clearChoices } from '../music/choices.js';
+import { NO_RADIO_REPLY } from '../room.js';
 
 function formatDuration(seconds) {
   const total = Math.max(0, Math.round(seconds || 0));
@@ -24,7 +25,7 @@ export function registerPlay(bot, getController) {
       if (!input) return ctx.reply('Usage: !play <mp3 url | song title | station name>');
 
       const controller = await getController(ctx.source);
-      if (!controller) return ctx.reply('This room has no radio.');
+      if (!controller) return ctx.reply(NO_RADIO_REPLY);
 
       const playTrack = async (track) => {
         const result = await controller.play(track);

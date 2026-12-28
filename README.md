@@ -51,7 +51,7 @@ Hosting: kamu tidak perlu menaruh lagu di Dropbox atau hosting lain. Radio IMVU 
 
 Kalau nanti kamu punya sumber lagu berlisensi (misalnya server Icecast milikmu sendiri atau katalog musik berlisensi), masukkan URL MP3-nya ke `stations.json`.
 
-Catatan: `RoomRadio` hanya ada jika room punya media player radio (media experience). Kalau room tidak punya radio, bot akan membalas "This room has no radio."
+Catatan: `RoomRadio` hanya ada jika room sudah punya media player radio (`web_radio`). Di IMVU, radio room baru muncul setelah ada yang memasukkan link stasiun di pengaturan room. Jadi sebelum `!play` pertama, buka room di IMVU, isi link radio (link MP3 apa pun, misalnya `https://ice1.somafm.com/lush-128-mp3`), lalu nyalakan sekali. Kalau belum, bot membalas "This room has no radio. Add a radio station link in the room settings in IMVU first, then try again." Bot memuat ulang data room saat command dipakai, jadi tidak perlu restart. Saat start, log konsol juga menampilkan penyebabnya, misalnya `room data has no media_experience link`.
 
 ## Struktur file
 

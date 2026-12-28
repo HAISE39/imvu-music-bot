@@ -1,3 +1,5 @@
+import { NO_RADIO_REPLY } from '../room.js';
+
 export function registerPause(bot, getController) {
   bot.command(
     'pause',
@@ -9,7 +11,7 @@ export function registerPause(bot, getController) {
     },
     async (ctx) => {
       const controller = await getController(ctx.source);
-      if (!controller) return ctx.reply('This room has no radio.');
+      if (!controller) return ctx.reply(NO_RADIO_REPLY);
       const paused = await controller.pause();
       return ctx.reply(paused ? 'Paused. Use !resume to continue.' : 'Nothing is playing.');
     }

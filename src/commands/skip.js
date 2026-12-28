@@ -1,3 +1,5 @@
+import { NO_RADIO_REPLY } from '../room.js';
+
 export function registerSkip(bot, getController) {
   bot.command(
     'skip',
@@ -9,7 +11,7 @@ export function registerSkip(bot, getController) {
     },
     async (ctx) => {
       const controller = await getController(ctx.source);
-      if (!controller) return ctx.reply('This room has no radio.');
+      if (!controller) return ctx.reply(NO_RADIO_REPLY);
       const next = await controller.skip();
       return ctx.reply(
         next ? `Skipped. Now playing: ${next.title}` : 'Queue is empty. Radio stopped.'

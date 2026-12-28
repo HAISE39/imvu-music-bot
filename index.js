@@ -3,7 +3,7 @@ import { Bot } from '@imvu/bot';
 import { loginClient } from './src/client.js';
 import { registerCommands } from './src/commands/index.js';
 import { registerEvents } from './src/events.js';
-import { getController, joinRoom } from './src/room.js';
+import { getController, joinRoom, diagnoseRadio } from './src/room.js';
 
 // Muat file .env kalau ada (Node 22: process.loadEnvFile). Env dari panel tidak ditimpa.
 try {
@@ -52,7 +52,10 @@ try {
       `Radio ready for room "${botRoom.name}". Station: ${controller.radio.stationUrl || '(none)'} (${controller.radio.status}).`
     );
   } else {
-    console.warn(`Room "${botRoom.name}" has no radio. Music commands will say the room has no radio.`);
+    const detail = await diagnoseRadio(botRoom);
+    console.warn(
+      `Room "${botRoom.name}" has no radio (${detail}). Add a radio station in the room settings in IMVU; the bot will pick it up on the next command.`
+    );
   }
 } catch (error) {
   console.error(`Could not join room ${roomId}:`, error?.message || error);

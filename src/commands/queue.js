@@ -1,3 +1,5 @@
+import { NO_RADIO_REPLY } from '../room.js';
+
 export function registerQueue(bot, getController) {
   bot.command(
     'queue',
@@ -8,7 +10,7 @@ export function registerQueue(bot, getController) {
     },
     async (ctx) => {
       const controller = await getController(ctx.source);
-      if (!controller) return ctx.reply('This room has no radio.');
+      if (!controller) return ctx.reply(NO_RADIO_REPLY);
 
       const current = controller.current;
       if (!current) return ctx.reply('Queue is empty.');
