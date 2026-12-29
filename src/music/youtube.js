@@ -7,14 +7,18 @@ import { spawn } from 'node:child_process';
 import { chmod, mkdir, rename, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import yts from 'yt-search';
+import { killQuietly } from './source.js';
 
 const BIN_DIR = path.resolve('bin');
 const UPDATE_AFTER_MS = 3 * 24 * 60 * 60_000;
 const YOUTUBE_URL = /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/)|youtu\.be\/)([\w-]{11})/i;
 
+const PLAYLIST_ID = /[?&]list=((?:PL|OL|UU|LL|FL)[\w-]+)/;
+
 const maxSeconds = () => Number(process.env.MAX_SONG_MINUTES || 10) * 60;
 
 export const youtubeId = (text) => String(text).match(YOUTUBE_URL)?.[1] ?? null;
+export const youtubePlaylistId = (text) => String(text).match(PLAYLIST_ID)?.[1] ?? null;
 
 /** Lokasi yt-dlp; diunduh otomatis dari rilis resmi GitHub, diperbarui tiap 3 hari. */
 let binaryPromise = null;
@@ -78,7 +82,7 @@ export async function searchYouTube(query, limit = 5) {
     .map(toTrack);
 }
 
-/** Jalankan yt-dlp dan kembalikan stdout (dipakai untuk pencarian SoundCloud). */
+/** Jalankan yt-dlp dan kembalikan stdout (pencarian SoundCloud dan isi playlist). */
 function ytdlpPrint(ytdlpPath, args, timeoutMs = 25_000) {
   return new Promise((resolve) => {
     const proc = spawn(ytdlpPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -100,12 +104,21 @@ function ytdlpPrint(ytdlpPath, args, timeoutMs = 25_000) {
   });
 }
 
-function killQuietly(proc) {
-  try {
-    proc.kill('SIGKILL');
-  } catch {
-    // proses sudah berhenti
-  }
+/** Isi playlist YouTube (publik atau tidak terdaftar). Video terlalu panjang dan live dilewati. */
+export async function fetchYouTubePlaylist(listId, limit) {
+  const out = await ytdlpPrint(await ytdlpBinary(), [
+    '--no-warnings',
+    '--flat-playlist',
+    '--playlist-end', String(limit),
+    '--print', '%(title)s\t%(duration)s\t%(id)s',
+    `https://www.youtube.com/playlist?list=${listId}`,
+  ], 60_000);
+  return out.split('\n').flatMap((line) => {
+    const [title, rawDuration, id] = line.split('\t');
+    const duration = Math.round(Number(rawDuration));
+    if (!title || !/^[\w-]{11}$/.test(id || '') || !(duration > 0 && duration <= maxSeconds())) return [];
+    return [{ type: 'youtube', title, url: `https://youtube.com/watch?v=${id}`, videoId: id, duration }];
+  });
 }
 
 const TITLE_NOISE_WORDS =

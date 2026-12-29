@@ -3,16 +3,17 @@ import { Bot } from '@imvu/bot';
 import { loginClient } from './src/client.js';
 import { registerCommands } from './src/commands/index.js';
 import { registerEvents } from './src/events.js';
-import {
-  getController,
-  joinRoom,
-  diagnoseRadio,
-  setSharedStreamer,
-  setSharedTunnel,
-  refreshRoomRadios,
-} from './src/room.js';
+import { apiKey, registerAiChat } from './src/ai.js';
+import { Roles } from './src/roles.js';
+import { CoopActions } from './src/coop.js';
+import { Motion } from './src/motion.js';
+import { Seats } from './src/seats.js';
+import { getController, setSharedStreamer, setSharedTunnel } from './src/room.js';
 import { LocalStreamServer, getStreamConfig } from './src/music/localstream.js';
 import { QuickTunnel } from './src/music/tunnel.js';
+import { TailscaleFunnel } from './src/music/funnel.js';
+import { cleanCookieCopies } from './src/music/source.js';
+import { ytdlpBinary } from './src/music/youtube.js';
 
 // Muat file .env kalau ada (Node 22: process.loadEnvFile). Env dari panel tidak ditimpa.
 try {
@@ -30,11 +31,17 @@ const admins = (process.env.BOT_ADMINS || '')
   .map((id) => id.trim())
   .filter(Boolean);
 const welcomeMessage = process.env.WELCOME_MESSAGE ?? '';
+const welcomeDelay = Number(process.env.WELCOME_DELAY_SECONDS || 3);
+const welcomeDelayMs = 1000 * (Number.isFinite(welcomeDelay) && welcomeDelay >= 0 ? welcomeDelay : 3);
 
 if (!username || !roomId) {
   console.error('Set IMVU_USERNAME, IMVU_PASSWORD and IMVU_ROOM_ID (env panel or .env file).');
   process.exit(1);
 }
+
+cleanCookieCopies();
+// Siapkan yt-dlp dari awal supaya !play pertama tidak menunggu unduhan.
+ytdlpBinary().catch((error) => console.warn(error.message));
 
 // 1. Server MP3 lokal (encoder ffmpeg persisten, endpoint /stream.mp3).
 const streamConfig = getStreamConfig();
@@ -47,18 +54,21 @@ try {
   process.exit(1);
 }
 
-// 2. Cloudflare Quick Tunnel -> link HTTPS gratis untuk radio IMVU.
-const tunnel = new QuickTunnel({ host: streamConfig.host, port: streamConfig.port });
+// 2. Link HTTPS untuk radio IMVU: Tailscale Funnel, atau Cloudflare Quick Tunnel kalau TUNNEL=cloudflare.
+const useTailscale = (process.env.TUNNEL || '').trim().toLowerCase() !== 'cloudflare';
+const tunnel = useTailscale
+  ? new TailscaleFunnel({ port: streamConfig.port })
+  : new QuickTunnel({ host: streamConfig.host, port: streamConfig.port });
 setSharedTunnel(tunnel);
 tunnel.onUrlChange = (url) => {
   streamer.setPublicUrl(url);
-  console.log(`IMVU room radio stream URL: ${streamer.listenUrl}`);
-  void refreshRoomRadios();
+  // Bot tidak mengubah radio room. Pemilik room memasang link ini sendiri.
+  console.log(`Stream link for the room radio (set it yourself in IMVU): ${streamer.listenUrl}`);
 };
 try {
   await tunnel.start();
 } catch (error) {
-  console.warn(`Cloudflare tunnel failed to start: ${error.message}`);
+  console.warn(`Tunnel failed to start: ${error.message}`);
   console.warn('The bot will keep retrying the tunnel. Use !reconnect or check the console log.');
 }
 
@@ -78,34 +88,41 @@ try {
 }
 
 const bot = new Bot({ client, prefix, admins, ims: false });
-registerCommands(bot, getController);
-registerEvents(bot, { welcomeMessage });
+const roles = new Roles();
+const seats = new Seats(bot);
+const motion = new Motion(seats);
+const coop = new CoopActions(client);
+coop.load().then(
+  (actions) => console.log(`Coop actions: ${actions.join(', ')}`),
+  (error) => console.warn('Could not load the coop action list, only hug is available:', error.message)
+);
+registerCommands(bot, getController, { roles, seats, motion, coop });
+registerEvents(bot, { welcomeMessage, welcomeDelayMs });
+registerAiChat(bot, { prefix, roles });
+if (!apiKey()) console.log('AI chat is off until INFERWAY_API_KEY or the file inferway.key is set.');
 
 try {
-  const botRoom = await joinRoom(bot, roomId);
-  const controller = await getController(botRoom);
-  if (controller) {
-    await controller.ensureRoomRadio().catch((error) => {
-      console.warn(`Could not auto-set IMVU room radio URL: ${error.message}`);
-    });
-    console.log(
-      `Radio ready for room "${botRoom.name}". Station: ${controller.radio.stationUrl || '(none)'} (${controller.radio.status}).`
-    );
-  } else {
-    const detail = await diagnoseRadio(botRoom);
-    console.warn(
-      `Room "${botRoom.name}" has no radio (${detail}). Add ${streamer.listenUrl || 'the !stream link'} in the room settings in IMVU; the bot will pick it up on the next command.`
-    );
-  }
-  if (!streamer.listenUrl) {
-    console.log('The stream URL will be set automatically in the room radio once Cloudflare DNS is ready.');
-  }
+  const botRoom = await bot.join(roomId);
+  getController(botRoom).wakePlaylist();
 } catch (error) {
   console.error(`Could not join room ${roomId}:`, error?.message || error);
   tunnel.destroy();
   streamer.destroy();
   process.exit(1);
 }
+
+// @imvu/bot menyerah setelah 3 kali gagal masuk ulang. Coba terus, kecuali bot dikeluarkan orang.
+bot.on('roomLeave', (room, reason) => {
+  if (reason === 'booted' || reason === 'left') return;
+  const retry = setInterval(async () => {
+    try {
+      getController(await bot.join(roomId));
+      clearInterval(retry);
+    } catch (error) {
+      console.warn(`Could not rejoin room ${roomId}:`, error.message);
+    }
+  }, 60_000);
+});
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {

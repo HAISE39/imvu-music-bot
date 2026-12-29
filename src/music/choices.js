@@ -1,24 +1,20 @@
-/** Daftar pilihan lagu dari hasil pencarian, disimpan sebentar per room untuk !pick. */
+/** Hasil !search per user di tiap room, untuk !pick. Berlaku 2 menit. */
 const TTL_MS = 120000;
-const pending = new Map();
+const pending = new Map(); // roomId -> Map(userId -> { query, tracks, expiresAt })
 
-/** Simpan daftar pilihan lagu untuk satu room. */
-export function setChoices(roomId, query, tracks) {
-  pending.set(roomId, { query, tracks, expiresAt: Date.now() + TTL_MS });
+export function setChoices(roomId, userId, query, tracks) {
+  const room = pending.get(roomId) ?? new Map();
+  room.delete(userId); // supaya selalu jadi yang terakhir di urutan Map
+  room.set(userId, { query, tracks, expiresAt: Date.now() + TTL_MS });
+  pending.set(roomId, room);
 }
 
-/** Ambil daftar pilihan yang masih berlaku (kedaluwarsa setelah 2 menit). */
-export function getChoices(roomId) {
-  const entry = pending.get(roomId);
-  if (!entry) return null;
-  if (entry.expiresAt <= Date.now()) {
-    pending.delete(roomId);
-    return null;
+/** Hasil pencarian milik user itu sendiri; kalau tidak ada, hasil terbaru di room. */
+export function getChoices(roomId, userId) {
+  const room = pending.get(roomId);
+  if (!room) return null;
+  for (const [id, entry] of room) {
+    if (entry.expiresAt <= Date.now()) room.delete(id);
   }
-  return entry;
-}
-
-/** Hapus daftar pilihan untuk satu room. */
-export function clearChoices(roomId) {
-  pending.delete(roomId);
+  return room.get(userId) ?? [...room.values()].at(-1) ?? null;
 }

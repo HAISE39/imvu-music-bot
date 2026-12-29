@@ -1,8 +1,14 @@
 node_modules/
 .env
+inferway.key*
 cookies.json
-cookies.txt
+cookies.txt*
+playlist.json*
+roles.json*
 xmlrpc-session.json
 bin/
+.tailscale/
 .ref-vusic/
 *.log
+tools/*
+!tools/perbarui-cookies.bat

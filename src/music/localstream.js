@@ -2,13 +2,13 @@
  * Server stream MP3 bawaan bot (Node.js 22+, tanpa dependency tambahan).
  *
  * Arsitektur:
- *   [yt-dlp / URL] -> [decoder ffmpeg -> PCM s16le 44.1kHz stereo]
+ *   [yt-dlp (source.js) / URL] -> [decoder ffmpeg -> PCM s16le 44.1kHz stereo]
  *        -> [PcmQueue + real-time pacer 50ms] (silence saat pause/idle)
  *        -> [1 encoder ffmpeg persisten -> MP3]
  *        -> [HTTP server: /stream.mp3 untuk semua listener]
  *
- * Cloudflare Quick Tunnel (src/music/tunnel.js) membungkus HTTP lokal ini
- * menjadi link https://xxxx.trycloudflare.com/stream.mp3 untuk radio IMVU.
+ * Tunnel (funnel.js atau tunnel.js) membungkus HTTP lokal ini menjadi link HTTPS
+ * yang dipasang pemilik room ke radio IMVU.
  *
  * Keuntungan:
  *   - URL radio di room IMVU tetap (tidak ganti tiap lagu).
@@ -19,6 +19,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import http from 'node:http';
 import ffmpegPath from 'ffmpeg-static';
+import { killQuietly } from './source.js';
 
 function resolveFfmpegPath() {
   const custom = (process.env.FFMPEG_PATH || '').trim();
@@ -35,7 +36,9 @@ const TICK_MS = 50;
 const CHUNK_BYTES = (BYTES_PER_SECOND * TICK_MS) / 1000; // 8820 byte
 const MAX_BUFFER_BYTES = BYTES_PER_SECOND * 8; // ~1.4 MB (hemat RAM di Wispbyte)
 const RESUME_BUFFER_BYTES = BYTES_PER_SECOND * 4;
-const MAX_CLIENT_BACKLOG_BYTES = 1024 * 1024; // listener lambat diputus, nanti sambung lagi
+const MAX_CLIENT_LAG_SECONDS = 4; // lebih dari ini, audio lama dilewati supaya listener tidak makin telat
+const BURST_SECONDS = 1.5; // audio terakhir yang langsung dikirim ke listener baru
+const STALL_MS = 45_000; // lagu tanpa audio selama ini dianggap gagal
 const SILENCE_CHUNK = Buffer.alloc(CHUNK_BYTES);
 
 /** Baca konfigurasi server stream lokal dari environment variable. */
@@ -99,29 +102,12 @@ class PcmQueue {
   }
 }
 
-function killQuietly(proc) {
-  if (!proc || proc.killed) return;
-  try {
-    proc.kill('SIGTERM');
-  } catch {
-    // abaikan jika proses sudah berhenti
-  }
-  const timer = setTimeout(() => {
-    try {
-      if (!proc.killed && proc.exitCode === null) proc.kill('SIGKILL');
-    } catch {
-      // abaikan
-    }
-  }, 1500);
-  timer.unref?.();
-}
-
 export class LocalStreamServer {
   constructor(config = getStreamConfig()) {
     this.config = config;
     this.server = null;
     this.clients = new Set();
-    this.publicUrl = ''; // URL HTTPS dari Cloudflare Quick Tunnel
+    this.publicUrl = ''; // URL HTTPS dari tunnel
 
     this.encoder = null;
     this.pcmQueue = new PcmQueue();
@@ -129,7 +115,11 @@ export class LocalStreamServer {
     this.nextTickNs = 0n;
 
     this.decoder = null;
-    this.ytdlp = null;
+    this.source = null;
+    this.startOffset = 0;
+    this.lastAudioAt = 0;
+    this.recentMp3 = [];
+    this.recentMp3Bytes = 0;
     this.decoderEnded = false;
     this.decoderPaused = false;
     this.decodedBytes = 0;
@@ -140,6 +130,8 @@ export class LocalStreamServer {
     this.stopped = false;
     this.listening = false;
 
+    this.onTrackStart = null; // audio pertama lagu benar-benar keluar
+    this.onListener = null;
     this.onTrackEnd = null;
     this.onTrackError = null;
   }
@@ -151,7 +143,7 @@ export class LocalStreamServer {
   }
 
   get elapsedSeconds() {
-    return Math.floor(this.elapsedBytes / BYTES_PER_SECOND);
+    return this.startOffset + Math.floor(this.elapsedBytes / BYTES_PER_SECOND);
   }
 
   /** URL HTTPS lengkap untuk radio room IMVU (kosong jika tunnel belum siap). */
@@ -194,6 +186,7 @@ export class LocalStreamServer {
         Pragma: 'no-cache',
         Connection: 'keep-alive',
         'Access-Control-Allow-Origin': '*',
+        'Accept-Ranges': 'none',
         'icy-name': stationName,
         'icy-br': String(bitrate),
       };
@@ -215,13 +208,21 @@ export class LocalStreamServer {
       req.socket?.setNoDelay?.(true);
       req.socket?.setKeepAlive?.(true, 30_000);
 
-      const client = { res };
+      const client = { res, lagging: false, skippedBytes: 0 };
+      const connectedAt = Date.now();
+      const agent = String(req.headers['user-agent'] || 'no user agent').slice(0, 60);
+      for (const chunk of this.recentMp3) res.write(chunk);
       this.clients.add(client);
-      console.log(`Stream listener connected (${this.clients.size} active).`);
+      console.log(`Stream listener connected (${this.clients.size} active): ${agent}`);
+      this.onListener?.();
 
       const cleanup = () => {
         if (this.clients.delete(client)) {
-          console.log(`Stream listener disconnected (${this.clients.size} active).`);
+          const seconds = Math.round((Date.now() - connectedAt) / 1000);
+          const skipped = client.skippedBytes
+            ? `, skipped ${Math.round((client.skippedBytes * 8) / (bitrate * 1000))}s to catch up`
+            : '';
+          console.log(`Stream listener disconnected after ${seconds}s (${this.clients.size} active${skipped}): ${agent}`);
         }
       };
       req.on('close', cleanup);
@@ -254,20 +255,24 @@ export class LocalStreamServer {
   }
 
   #broadcast(mp3Chunk) {
+    const bytesPerSecond = (this.config.bitrate * 1000) / 8;
+    this.recentMp3.push(mp3Chunk);
+    this.recentMp3Bytes += mp3Chunk.length;
+    while (this.recentMp3Bytes - this.recentMp3[0].length >= bytesPerSecond * BURST_SECONDS) {
+      this.recentMp3Bytes -= this.recentMp3.shift().length;
+    }
+
     for (const client of this.clients) {
       const { res } = client;
       if (res.destroyed || res.writableEnded) {
         this.clients.delete(client);
         continue;
       }
-      // Listener yang tertinggal jauh diputus supaya RAM bot aman; pemutar biasanya menyambung ulang.
-      if (res.writableLength > MAX_CLIENT_BACKLOG_BYTES) {
-        try {
-          res.destroy();
-        } catch {
-          // abaikan
-        }
-        this.clients.delete(client);
+      // Koneksi lambat tidak diputus: audio lama dilewati sampai antreannya habis.
+      if (res.writableLength > bytesPerSecond * MAX_CLIENT_LAG_SECONDS) client.lagging = true;
+      else if (res.writableLength === 0) client.lagging = false;
+      if (client.lagging) {
+        client.skippedBytes += mp3Chunk.length;
         continue;
       }
       try {
@@ -294,6 +299,9 @@ export class LocalStreamServer {
       '-b:a', `${this.config.bitrate}k`,
       '-ar', String(SAMPLE_RATE),
       '-ac', String(CHANNELS),
+      // Tiap frame berdiri sendiri: aman saat listener masuk di tengah atau melewati audio.
+      '-reservoir', '0',
+      '-flush_packets', '1',
       '-write_xing', '0',
       '-id3v2_version', '0',
       '-f', 'mp3',
@@ -347,8 +355,8 @@ export class LocalStreamServer {
 
       const now = process.hrtime.bigint();
       this.nextTickNs += intervalNs;
-      // Jika CPU sempat lag > 500 ms, reset jadwal supaya audio tidak mengejar terlalu cepat.
-      if (now - this.nextTickNs > 500_000_000n) {
+      // Lag singkat dikejar penuh supaya listener tidak kehabisan audio. Lag > 10 detik (server tidur) dilewati.
+      if (now - this.nextTickNs > 10_000_000_000n) {
         this.nextTickNs = now + intervalNs;
       }
       const waitMs = Math.max(0, Number(this.nextTickNs - now) / 1_000_000);
@@ -364,23 +372,21 @@ export class LocalStreamServer {
     let chunk = SILENCE_CHUNK;
 
     if (this.state === 'playing') {
-      if (this.pcmQueue.length > 0) {
+      if (this.pcmQueue.length >= CHUNK_BYTES || (this.decoderEnded && this.pcmQueue.length > 0)) {
         chunk = this.pcmQueue.readExact(CHUNK_BYTES);
+        const first = this.elapsedBytes === 0;
         this.elapsedBytes += CHUNK_BYTES;
+        this.lastAudioAt = Date.now();
+        if (first) this.onTrackStart?.(this.currentMeta);
 
         if (this.decoderPaused && this.decoder && this.pcmQueue.length <= RESUME_BUFFER_BYTES) {
           this.decoderPaused = false;
           this.decoder.stdout?.resume();
         }
       } else if (this.decoderEnded) {
-        const finishedMeta = this.currentMeta;
-        const hadAudio = this.decodedBytes > 0;
-        this.#resetDecoderState();
-        this.state = 'idle';
-        this.currentMeta = null;
-        if (hadAudio) {
-          this.onTrackEnd?.(finishedMeta);
-        }
+        this.#finishTrack(this.source?.failure ? new Error(this.source.failure) : null);
+      } else if (Date.now() - this.lastAudioAt > STALL_MS) {
+        this.#finishTrack(new Error(`no audio received for ${STALL_MS / 1000}s`));
       }
     }
 
@@ -393,129 +399,86 @@ export class LocalStreamServer {
     }
   }
 
+  /** Akhiri lagu aktif lalu beri tahu controller. `error` kosong = selesai normal. */
+  #finishTrack(error) {
+    const meta = this.currentMeta;
+    const elapsed = this.elapsedSeconds;
+    this.trackToken++;
+    this.#resetDecoderState();
+    this.state = 'idle';
+    this.currentMeta = null;
+    if (error) this.onTrackError?.(error, meta, elapsed);
+    else this.onTrackEnd?.(meta);
+  }
+
   #resetDecoderState() {
-    const oldYtdlp = this.ytdlp;
+    const oldSource = this.source;
     const oldDecoder = this.decoder;
-    this.ytdlp = null;
+    this.source = null;
     this.decoder = null;
+    this.startOffset = 0;
+    this.lastAudioAt = Date.now();
     this.decoderEnded = false;
     this.decoderPaused = false;
     this.decodedBytes = 0;
     this.elapsedBytes = 0;
     this.pcmQueue.clear();
-    killQuietly(oldYtdlp);
+    oldSource?.destroy();
     killQuietly(oldDecoder);
   }
 
-  /** Putar audio lewat yt-dlp -> ffmpeg -> server MP3 (YouTube/SoundCloud, tanpa file sementara). */
-  playYtdlp({ ytdlpPath, url, title, cookies }) {
-    const token = ++this.trackToken;
-    this.#resetDecoderState();
-    this.state = 'playing';
-    this.currentMeta = { title, url, type: 'youtube' };
-    this.decoderEnded = false;
-
-    const ytdlpArgs = [
-      '--no-playlist',
-      '--no-warnings',
-      '--js-runtimes', `node:${process.execPath}`,
-      '-f', 'bestaudio/best',
-      '--retries', '3',
-      '--fragment-retries', '3',
-    ];
-    if (cookies) ytdlpArgs.push('--cookies', cookies);
-    ytdlpArgs.push('-o', '-', url);
-
-    const ytdlp = spawn(ytdlpPath, ytdlpArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
-    const decoder = spawn(resolveFfmpegPath(), [
-      '-hide_banner',
-      '-loglevel', 'error',
-      '-i', 'pipe:0',
-      '-vn',
-      '-f', 's16le',
-      '-ar', String(SAMPLE_RATE),
-      '-ac', String(CHANNELS),
-      'pipe:1',
-    ], { stdio: ['pipe', 'pipe', 'pipe'] });
-
-    this.ytdlp = ytdlp;
-    this.decoder = decoder;
-
-    let ytdlpErr = '';
-    let ffmpegErr = '';
-    ytdlp.stderr.on('data', (chunk) => {
-      ytdlpErr = (ytdlpErr + chunk.toString()).slice(-800);
+  /** Putar TrackSource (yt-dlp) mulai detik `startAt`. */
+  playSource({ source, title, url, startAt = 0 }) {
+    const decoder = this.#startDecoder({
+      input: ['-i', 'pipe:0', ...(startAt > 0 ? ['-ss', String(startAt)] : [])],
+      stdin: 'pipe',
+      meta: { title, url },
+      describe: (ffmpegError) => source.failure || ffmpegError,
     });
-    decoder.stderr.on('data', (chunk) => {
-      ffmpegErr = (ffmpegErr + chunk.toString()).slice(-800);
-    });
-
-    ytdlp.stdout.on('error', () => {});
+    this.source = source;
+    this.startOffset = startAt;
     decoder.stdin.on('error', () => {});
-    ytdlp.stdout.pipe(decoder.stdin);
-
-    this.#attachDecoder(decoder, token, () => {
-      const detail = (ytdlpErr || ffmpegErr || 'no audio decoded').trim();
-      return new Error(detail);
-    });
-
-    ytdlp.on('error', (error) => {
-      if (token !== this.trackToken) return;
-      this.decoderEnded = true;
-      if (this.decodedBytes === 0) {
-        this.#resetDecoderState();
-        this.state = 'idle';
-        this.currentMeta = null;
-        this.onTrackError?.(new Error(`yt-dlp error: ${error.message}`), { title, url });
-      }
-    });
-
-    ytdlp.on('close', (code) => {
-      if (token !== this.trackToken) return;
-      if (code !== 0 && !decoder.stdin.destroyed) {
-        decoder.stdin.end();
-      }
-    });
+    source.pipeTo(decoder.stdin);
   }
 
-  /** Alias lama untuk playYtdlp. */
-  playYouTube(options) {
-    return this.playYtdlp(options);
-  }
-
-  /** Putar URL stream audio langsung (MP3/radio/stations.json). */
+  /** Putar URL stream audio langsung (MP3/radio). */
   playUrl({ url, title }) {
+    this.#startDecoder({
+      input: [
+        '-protocol_whitelist', 'http,https,httpproxy,tcp,tls,crypto,hls',
+        '-reconnect', '1',
+        '-reconnect_streamed', '1',
+        '-reconnect_delay_max', '5',
+        '-i', url,
+      ],
+      stdin: 'ignore',
+      meta: { title, url },
+      describe: (ffmpegError) => ffmpegError,
+    });
+  }
+
+  #startDecoder({ input, stdin, meta, describe }) {
     const token = ++this.trackToken;
     this.#resetDecoderState();
     this.state = 'playing';
-    this.currentMeta = { title, url, type: 'stream' };
-    this.decoderEnded = false;
+    this.currentMeta = meta;
 
     const decoder = spawn(resolveFfmpegPath(), [
       '-hide_banner',
       '-loglevel', 'error',
-      '-reconnect', '1',
-      '-reconnect_streamed', '1',
-      '-reconnect_delay_max', '5',
-      '-i', url,
+      ...input,
       '-vn',
       '-f', 's16le',
       '-ar', String(SAMPLE_RATE),
       '-ac', String(CHANNELS),
       'pipe:1',
-    ], { stdio: ['ignore', 'pipe', 'pipe'] });
-
+    ], { stdio: [stdin, 'pipe', 'pipe'] });
     this.decoder = decoder;
 
-    let ffmpegErr = '';
+    let ffmpegError = '';
     decoder.stderr.on('data', (chunk) => {
-      ffmpegErr = (ffmpegErr + chunk.toString()).slice(-800);
+      ffmpegError = (ffmpegError + chunk).slice(-800);
     });
-
-    this.#attachDecoder(decoder, token, () => new Error((ffmpegErr || 'stream could not be decoded').trim()));
-  }
-
-  #attachDecoder(decoder, token, getError) {
     decoder.stdout.on('data', (chunk) => {
       if (token !== this.trackToken) return;
       this.decodedBytes += chunk.length;
@@ -525,28 +488,18 @@ export class LocalStreamServer {
         decoder.stdout.pause();
       }
     });
-
     decoder.on('error', (error) => {
-      if (token !== this.trackToken) return;
-      const meta = this.currentMeta;
-      this.#resetDecoderState();
-      this.state = 'idle';
-      this.currentMeta = null;
-      this.onTrackError?.(new Error(`ffmpeg error: ${error.message}`), meta);
+      if (token === this.trackToken) this.#finishTrack(new Error(`ffmpeg error: ${error.message}`));
     });
-
     decoder.on('close', () => {
       if (token !== this.trackToken) return;
       if (this.decodedBytes === 0) {
-        const meta = this.currentMeta;
-        this.#resetDecoderState();
-        this.state = 'idle';
-        this.currentMeta = null;
-        this.onTrackError?.(getError(), meta);
+        this.#finishTrack(new Error((describe(ffmpegError) || 'no audio decoded').trim()));
         return;
       }
       this.decoderEnded = true;
     });
+    return decoder;
   }
 
   /** Pause: tahan decoder & kirim silence agar listener IMVU tidak terputus. */
@@ -561,6 +514,7 @@ export class LocalStreamServer {
   resume() {
     if (this.state !== 'paused') return false;
     this.state = 'playing';
+    this.lastAudioAt = Date.now();
     if (!this.decoderPaused) {
       this.decoder?.stdout?.resume();
     }

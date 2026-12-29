@@ -4,7 +4,7 @@
  *
  * Binary cloudflared diunduh otomatis ke folder ./bin (atau pakai CLOUDFLARED_PATH).
  * Link quick tunnel berganti setiap cloudflared dijalankan ulang; bot otomatis
- * menyetel ulang link itu ke radio room IMVU lewat callback onUrlChange.
+ * mengumumkan link baru lewat callback onUrlChange.
  */
 import { spawn } from 'node:child_process';
 import { chmod, mkdir, rename, stat, writeFile } from 'node:fs/promises';

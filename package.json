@@ -1,12 +1,13 @@
 {
   "name": "imvu-music-bot",
-  "version": "2.0.0",
+  "version": "3.6.0",
   "private": true,
   "type": "module",
-  "description": "Bot radio room IMVU memakai @imvu/client dan @imvu/bot, server MP3 bawaan + Cloudflare Quick Tunnel, pencarian lagu YouTube (yt-search + yt-dlp)",
+  "description": "Bot musik room IMVU: antrean request, playlist otomatis, server MP3 bawaan + Tailscale Funnel",
   "main": "index.js",
   "scripts": {
-    "start": "node index.js"
+    "start": "node index.js",
+    "test": "node --test"
   },
   "engines": {
     "node": ">=22"

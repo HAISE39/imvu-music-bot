@@ -1,4 +1,4 @@
-export function registerEvents(bot, { welcomeMessage = '' } = {}) {
+export function registerEvents(bot, { welcomeMessage = '', welcomeDelayMs = 3000 } = {}) {
   bot.on('roomJoin', (room) => {
     console.log(`Joined room "${room.name}" (${room.id}) - ${room.participants.size} present.`);
   });
@@ -16,14 +16,20 @@ export function registerEvents(bot, { welcomeMessage = '' } = {}) {
   });
 
   bot.on('participantJoin', (participant, room) => {
-    const name =
-      participant.user?.displayName || participant.user?.username || String(participant.userId);
-    console.log(`+ ${name} joined ${room.name}`);
-    if (welcomeMessage) {
-      void room
-        .say(welcomeMessage.replaceAll('{name}', name))
-        .catch((error) => console.error('Welcome message failed:', error.message));
-    }
+    const id = participant.userId;
+    const known = participant.user?.displayName || participant.user?.username;
+    console.log(`+ ${known || id} joined ${room.name}`);
+    if (!welcomeMessage) return;
+    // Ditunda: user yang baru masuk belum menerima chat kalau sambutan dikirim saat itu juga.
+    setTimeout(async () => {
+      if (!room.participant(id)) return; // sudah keluar lagi
+      try {
+        const name = known || (await bot.client.users.fetch(id).catch(() => null))?.displayName || String(id);
+        await room.say(welcomeMessage.replaceAll('{name}', name));
+      } catch (error) {
+        console.error('Welcome message failed:', error.message);
+      }
+    }, welcomeDelayMs);
   });
 
   bot.on('participantLeave', (event, room) => {

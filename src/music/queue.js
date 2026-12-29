@@ -1,11 +1,6 @@
-/** Antrean track untuk radio. Satu track sedang diputar, sisanya menunggu. */
+/** Antrean request yang menunggu diputar. */
 export class Queue {
   #upcoming = [];
-  #current = null;
-
-  get current() {
-    return this.#current;
-  }
 
   get size() {
     return this.#upcoming.length;
@@ -19,15 +14,9 @@ export class Queue {
     this.#upcoming.push(track);
   }
 
-  /** Ambil track berikutnya sebagai track yang sedang diputar. */
-  next() {
-    this.#current = this.#upcoming.shift() ?? null;
-    return this.#current;
-  }
-
-  /** Ganti track yang sedang diputar tanpa mengubah daftar antrean. */
-  replaceCurrent(track) {
-    this.#current = track;
+  /** Ambil lagu berikutnya. Null jika kosong. */
+  shift() {
+    return this.#upcoming.shift() ?? null;
   }
 
   /** Hapus lagu antrean nomor `position` (mulai dari 1). Null jika tidak ada. */
@@ -45,16 +34,10 @@ export class Queue {
     }
   }
 
-  /** Kosongkan lagu yang menunggu; track yang sedang diputar tetap. Jumlah yang dihapus. */
-  clearUpcoming() {
+  /** Kosongkan antrean. Mengembalikan jumlah yang dihapus. */
+  clear() {
     const count = this.#upcoming.length;
     this.#upcoming = [];
     return count;
-  }
-
-  /** Kosongkan antrean dan lupakan track yang sedang diputar. */
-  clear() {
-    this.#upcoming = [];
-    this.#current = null;
   }
 }

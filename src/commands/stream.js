@@ -1,28 +1,24 @@
 import { getSharedStreamer, getSharedTunnel } from '../room.js';
+import { card } from '../view.js';
 
 export function registerStream(bot) {
   bot.command(
     'stream',
     {
-      description: 'Show the stream HTTPS URL (Cloudflare tunnel) and status',
+      description: 'Show the stream link and status',
       aliases: ['url', 'radioinfo'],
+      permission: 'moderator',
       sources: ['room'],
       cooldown: 2000,
     },
     (ctx) => {
       const streamer = getSharedStreamer();
       const tunnel = getSharedTunnel();
-      if (!streamer) {
-        return ctx.reply('The stream server is not running. Check the console log.');
-      }
-      if (!streamer.listenUrl) {
-        const waiting = tunnel?.url
-          ? `Cloudflare DNS is still publishing ${new URL(tunnel.url).hostname}; the link will be set automatically when ready.`
-          : 'The Cloudflare tunnel is not connected yet. Try !reconnect or check the console log.';
-        return ctx.reply(`Stream is [${streamer.status.toUpperCase()}] at ${streamer.config.bitrate}kbps MP3. ${waiting}`);
-      }
       return ctx.reply(
-        `Stream [${streamer.status.toUpperCase()}] ${streamer.config.bitrate}kbps MP3, ${streamer.listenerCount} listener(s): ${streamer.listenUrl}`
+        card(
+          `📡 STREAM ${streamer.status.toUpperCase()} • ${streamer.config.bitrate} kbps • ${streamer.listenerCount} listening`,
+          streamer.listenUrl ? `🔗 ${streamer.listenUrl}` : `⏳ ${tunnel?.name || 'Tunnel'} link is not ready yet. Try !reconnect.`
+        )
       );
     }
   );
@@ -30,25 +26,23 @@ export function registerStream(bot) {
   bot.command(
     'reconnect',
     {
-      description: 'Restart the Cloudflare tunnel (gives a new HTTPS link and re-sets the room radio)',
+      description: 'Restart the tunnel behind the stream link',
       permission: 'moderator',
       sources: ['room'],
       cooldown: 5000,
     },
     async (ctx) => {
-      const streamer = getSharedStreamer();
       const tunnel = getSharedTunnel();
-      if (!streamer || !tunnel) {
-        return ctx.reply('The Cloudflare tunnel is not running. Check the console log.');
-      }
       try {
         await tunnel.restart();
         return ctx.reply(
-          'Tunnel restarted. The new link will be set in the room radio automatically when Cloudflare DNS is ready (watch Console or !stream).'
+          tunnel.name === 'Tailscale'
+            ? '🔄 Tunnel restarted. The same link comes back in a moment.'
+            : '🔄 Tunnel restarted. The link changes: check !stream, then set it in the room radio yourself.'
         );
       } catch (error) {
         console.error('Tunnel restart failed:', error.message);
-        return ctx.reply('Tunnel reconnect failed. Check the console log.');
+        return ctx.reply('❌ Tunnel restart failed. Check the console log.');
       }
     }
   );
